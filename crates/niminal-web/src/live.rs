@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use niminal_lang::{Layout, Problem};
-use niminal_sequencer::Offline;
+use niminal_sequencer::{Offline, ParsedEval};
 
 pub struct LiveSession {
     offline: Offline,
@@ -37,6 +37,11 @@ impl LiveSession {
     /// Start a session for `source` at `sample_rate` and run all of it, now. The source decides the master layout
     /// (`config { channels: ... }`), so it is read first.
     pub fn start(source: &str, sample_rate: f32) -> Result<(LiveSession, Landed), LiveFailure> {
+        Self::start_with_origin(source, sample_rate, 0)
+    }
+
+    /// Start a session and tag its statements with `origin` so playing notes report their source spans back to the editor.
+    pub fn start_with_origin(source: &str, sample_rate: f32, origin: u64) -> Result<(LiveSession, Landed), LiveFailure> {
         let expanded = niminal_compose::expand(source, Path::new(".")).map_err(|d| LiveFailure::Source(vec![d]))?;
         let located = |errors: Vec<niminal_lang::Diagnostic>| {
             LiveFailure::Source(errors.into_iter().map(|d| expanded.locate(d)).collect())
@@ -49,18 +54,23 @@ impl LiveSession {
             offline: Offline::new(sample_rate, layout),
             out: Vec::new(),
         };
-        // the session is given the text with its `use` lines expanded, as the render path does; the piece has
-        // just compiled, so a mistake found here is rare and its position is in the expanded text
-        let landed = session.eval(&expanded.text, Some("now"))?;
+        // the session is given the text with its `use` lines expanded (blanked in place so offsets match the file)
+        let landed = session.eval_with_origin(&expanded.text, Some("now"), origin)?;
         Ok((session, landed))
     }
 
     /// Run `source` (a selection, a block, or everything). `quantize` says when it lands (`now`, `beat`, `bar`,
     /// `next 4bars`, `in 2beats`, ...); with none, each change lands where it asks, or on its kind's default boundary.
     pub fn eval(&mut self, source: &str, quantize: Option<&str>) -> Result<Landed, LiveFailure> {
+        self.eval_with_origin(source, quantize, 0)
+    }
+
+    /// Run `source` and tag its statements with `origin` so playing notes point back to this evaluation.
+    pub fn eval_with_origin(&mut self, source: &str, quantize: Option<&str>, origin: u64) -> Result<Landed, LiveFailure> {
+        let parsed = ParsedEval::new(source, quantize).with_origin(origin);
         let accepted = self
             .offline
-            .eval(source, quantize)
+            .eval_parsed(parsed)
             .map_err(LiveFailure::Snippet)?;
         Ok(Landed {
             bar: accepted.position.0,
@@ -95,12 +105,34 @@ impl LiveSession {
             .clips()
             .into_iter()
             .map(|c| {
+                let lanes: Vec<_> = c
+                    .lanes
+                    .into_iter()
+                    .map(|lane| {
+                        let events: Vec<_> = lane
+                            .events
+                            .into_iter()
+                            .map(|ev| {
+                                serde_json::json!({
+                                    "start": ev.start,
+                                    "src": ev.src,
+                                    "eval": ev.eval,
+                                })
+                            })
+                            .collect();
+                        serde_json::json!({ "events": events })
+                    })
+                    .collect();
                 serde_json::json!({
                     "name": c.name,
                     "instrument": c.instrument,
                     "running": c.running,
                     "muted": c.muted,
                     "looped": c.looped,
+                    "length": c.length,
+                    "endless": c.endless,
+                    "cycles": c.cycles,
+                    "lanes": lanes,
                 })
             })
             .collect();
@@ -111,8 +143,21 @@ impl LiveSession {
             .into_iter()
             .map(|(name, value, target, unit)| serde_json::json!({ "name": name, "value": value, "target": target, "unit": unit }))
             .collect();
+        let scenes: Vec<_> = self
+            .offline
+            .scenes()
+            .into_iter()
+            .map(|s| {
+                serde_json::json!({
+                    "name": s.name,
+                    "clips": s.clips,
+                    "running": s.running,
+                })
+            })
+            .collect();
         serde_json::json!({
             "controls": controls,
+            "scenes": scenes,
             "beats_per_bar": self.offline.beats_per_bar(),
             "bar": t.bar,
             "beat": t.beat,

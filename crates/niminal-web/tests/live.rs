@@ -104,3 +104,38 @@ fn a_control_moves_while_the_piece_plays() {
     assert!(loudest(&session) > quiet * 4.0, "the control did not change the level");
     assert!(session.set_control("nonsense", 1.0, None).is_err());
 }
+
+#[test]
+fn scenes_are_reported_in_live_status() {
+    let source = "tempo 120bpm\ninstr tone(freq: hz) { out = osc(sine, freq) * env[0 2ms 1 | 100ms 0] }\nclip a { instrument: tone\n length: 1bar\n notes: [a3] }\nclip b { instrument: tone\n length: 1bar\n notes: [e4] }\nscene intro { a }\nscene full { a, b }\nintro.start\n";
+    let (mut session, _) = LiveSession::start(source, 48_000.0).ok().expect("starts");
+    session.process(1024);
+    let status: serde_json::Value = serde_json::from_str(&session.status()).unwrap();
+    let scenes = status["scenes"].as_array().expect("scenes array");
+    assert_eq!(scenes.len(), 2);
+    assert_eq!(scenes[0]["name"], "intro");
+    assert_eq!(scenes[0]["running"], 1);
+    assert_eq!(scenes[1]["name"], "full");
+    assert_eq!(scenes[1]["running"], 1);
+    session.eval("full.start", Some("now")).ok().expect("switch to full");
+    session.process(1024);
+    let status: serde_json::Value = serde_json::from_str(&session.status()).unwrap();
+    assert_eq!(status["scenes"][1]["running"], 2);
+}
+
+#[test]
+fn live_status_includes_note_spans_and_origin() {
+    let (mut session, _) = LiveSession::start_with_origin(PIECE, 48_000.0, 42).ok().expect("starts");
+    session.process(1024);
+    let status: serde_json::Value = serde_json::from_str(&session.status()).unwrap();
+    let clip = &status["clips"][0];
+    assert!(clip["cycles"].as_f64().is_some());
+    assert!(clip["length"].as_f64().unwrap() > 0.0);
+    let events = clip["lanes"][0]["events"].as_array().expect("lane events");
+    assert!(!events.is_empty());
+    assert_eq!(events[0]["eval"], 42);
+    let src = events[0]["src"].as_array().expect("src span");
+    let start = src[0].as_u64().unwrap() as usize;
+    let end = src[1].as_u64().unwrap() as usize;
+    assert_eq!(&PIECE[start..end], "a3");
+}

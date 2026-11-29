@@ -34,25 +34,50 @@ function pump() {
   }
 }
 
+function postStatus() {
+  if (!live || live.paused) return;
+  // a busy engine needs more room: its steps vary in cost, and a slow one must not run the player dry
+  if (live.load > 0.35) live.ahead = Math.max(live.ahead, Math.min(MAX_AHEAD, 0.12 + live.load));
+  self.postMessage({
+    kind: "live-status",
+    status: niminal.liveStatus(),
+    load: live.load,
+    ahead: live.ahead,
+    peak: (() => { const p = live.peak; live.peak = 0; return p; })(),
+    underruns: live.underruns,
+    buffered: (live.produced - live.played) / live.sampleRate,
+  });
+}
+
 function startLive(sampleRate) {
-  if (live) return;
-  live = { sampleRate, produced: 0, played: 0, load: 0, underruns: 0, peak: 0, ahead: MIN_AHEAD };
+  clearInterval(pumpTimer);
+  clearInterval(statusTimer);
+  live = { sampleRate, produced: 0, played: 0, load: 0, underruns: 0, peak: 0, ahead: MIN_AHEAD, paused: false };
   link.postMessage({ running: true });
   pumpTimer = setInterval(pump, 5);
-  statusTimer = setInterval(() => {
-    if (!live) return;
-    // a busy engine needs more room: its steps vary in cost, and a slow one must not run the player dry
-    if (live.load > 0.35) live.ahead = Math.max(live.ahead, Math.min(MAX_AHEAD, 0.12 + live.load));
-    self.postMessage({
-      kind: "live-status",
-      status: niminal.liveStatus(),
-      load: live.load,
-      ahead: live.ahead,
-      peak: (() => { const p = live.peak; live.peak = 0; return p; })(),
-      underruns: live.underruns,
-      buffered: (live.produced - live.played) / live.sampleRate,
-    });
-  }, 250);
+  statusTimer = setInterval(postStatus, 250);
+}
+
+function pauseLive() {
+  clearInterval(pumpTimer);
+  clearInterval(statusTimer);
+  if (live) {
+    live.paused = true;
+    live.load = 0;
+    live.peak = 0;
+  }
+  link?.postMessage({ running: false });
+  clearQueue();
+}
+
+function resumeLive() {
+  if (!live || !live.paused) return;
+  live.paused = false;
+  link?.postMessage({ running: true });
+  pump();
+  postStatus();
+  pumpTimer = setInterval(pump, 5);
+  statusTimer = setInterval(postStatus, 250);
 }
 
 function stopLive() {
@@ -92,7 +117,7 @@ self.onmessage = async (event) => {
       return;
     }
     if (kind === "live-start") {
-      const result = niminal.liveStart(source, event.data.sampleRate);
+      const result = niminal.liveStart(source, event.data.sampleRate, event.data.origin ?? 0);
       if (result.ok) {
         // the new piece replaces the old: what was queued of the old one is dropped
         clearQueue();
@@ -102,7 +127,9 @@ self.onmessage = async (event) => {
       return;
     }
     if (kind === "live-eval") {
-      self.postMessage({ id, result: niminal.liveEval(source, event.data.when) });
+      const result = niminal.liveEval(source, event.data.when, event.data.origin ?? 0);
+      if (result.ok && live?.paused) resumeLive();
+      self.postMessage({ id, result });
       return;
     }
     if (kind === "live-control") {
@@ -111,8 +138,8 @@ self.onmessage = async (event) => {
     }
     if (kind === "live-hush") {
       niminal.liveHush();
-      clearQueue();
-      self.postMessage({ id, result: { ok: true } });
+      pauseLive();
+      self.postMessage({ id, result: { ok: true, status: niminal.liveStatus() } });
       return;
     }
     if (kind === "live-stop") {

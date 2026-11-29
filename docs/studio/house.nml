@@ -82,6 +82,9 @@ clip hook {
           ~ ~ ~ ~  ~ ~ ~ ~  d5 ~ b4 ~  ~ ~ ~ ~]
 }
 
-kick_clip.start
-hats.start
-line.start
+scene intro  { kick_clip, hats, line }
+scene groove { kick_clip, claps, hats, offbeats, line }
+scene break  { chords, hook }
+scene full   { kick_clip, claps, hats, offbeats, line, chords, hook }
+
+intro.start

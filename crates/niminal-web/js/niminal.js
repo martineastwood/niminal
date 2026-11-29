@@ -122,9 +122,9 @@ class Niminal {
 
   /** Start a session at `sampleRate` for `source` and run all of it now, replacing any session there was.
    *  `{ ok: true, landed: { bar, beat, changes } }` or `{ ok: false, diagnostics, message, internal }`. */
-  liveStart(source, sampleRate) {
+  liveStart(source, sampleRate, origin = 0) {
     try {
-      return this.#liveResult(this.#withText(source, (p, n) => this.#wasm.niminal_live_start(p, n, sampleRate)));
+      return this.#liveResult(this.#withText(source, (p, n) => this.#wasm.niminal_live_start(p, n, sampleRate, origin >>> 0)));
     } catch (error) {
       return this.#trapped(error);
     }
@@ -132,9 +132,9 @@ class Niminal {
 
   /** Run `source` (a snippet) in the session. `when` says when it lands: "now", "beat", "bar", "next 4bars"...;
    *  without it each change lands where it asks. Offsets in `diagnostics` are within the snippet. */
-  liveEval(source, when = "") {
+  liveEval(source, when = "", origin = 0) {
     try {
-      return this.#liveResult(this.#withText(source, (p, n) => this.#withText(when, (q, m) => this.#wasm.niminal_live_eval(p, n, q, m))));
+      return this.#liveResult(this.#withText(source, (p, n) => this.#withText(when, (q, m) => this.#wasm.niminal_live_eval(p, n, q, m, origin >>> 0))));
     } catch (error) {
       return this.#trapped(error);
     }

@@ -14,6 +14,8 @@ import { colours, niminal } from '../../../editors/codemirror/language';
 import { connectLanguageServer, languageClient } from '../../../editors/codemirror/lsp';
 import { semanticHighlighting } from '../../../editors/codemirror/semantic';
 import { blockAround, statementStarts } from '../../../editors/codemirror/blocks';
+import { createLiveHighlighter, liveHighlightExtensions, recordEvaluation } from './highlight';
+import type { Status } from './engine';
 
 const paperColours = syntaxHighlighting(HighlightStyle.define([
   { tag: tags.keyword, color: '#8250df' },
@@ -125,6 +127,7 @@ export function createEditor(options: {
   const root = document.documentElement;
   const lsp = languageClient((html) => DOMPurify.sanitize(html));
   const ground = new Compartment();
+  const wrap = new Compartment();
   const groundExtensions = () => {
     const dark = root.dataset.mode !== 'paper';
     return [editorTheme(dark), dark ? colours : [paperColours, paperSemantic]];
@@ -139,6 +142,7 @@ export function createEditor(options: {
           { key: 'Mod-Enter', run: () => { options.onRun(); return true; } },
         ])),
         flashField,
+        liveHighlightExtensions,
         // left of the line numbers
         runGutter(options.onRun),
         basicSetup,
@@ -151,12 +155,14 @@ export function createEditor(options: {
         lintGutter(),
         EditorView.updateListener.of((update) => { if (update.docChanged) options.onChange?.(); }),
         ground.of(groundExtensions()),
+        wrap.of(EditorView.lineWrapping),
       ],
     }),
   });
   void connectLanguageServer(lsp, options.exchange, (message) => console.info(message));
 
   let flashTimer: number | undefined;
+  const highlighter = createLiveHighlighter(view);
   return {
     view,
     get value() { return view.state.doc.toString(); },
@@ -164,6 +170,18 @@ export function createEditor(options: {
     select(from: number, to: number) { view.focus(); view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true }); },
     /** Follow the page's ink or paper ground. */
     applyGround() { view.dispatch({ effects: ground.reconfigure(groundExtensions()) }); },
+    /** Turn soft line wrapping on or off. */
+    setWrap(on: boolean) { view.dispatch({ effects: wrap.reconfigure(on ? EditorView.lineWrapping : []) }); },
+    /** Record an evaluation's text and starting offset so playing notes highlight in place as you edit. */
+    recordEval(id: number, base: number, text: string) { recordEvaluation(view, id, base, text); },
+    /** Feed the latest live status into the highlighter. */
+    updateLive(status: Status | null) { highlighter.update(status); },
+    /** Flash a control's name when moved from Perform. */
+    movedControl(name: string) { highlighter.movedControl(name); },
+    /** Paint live note/instrument highlights for this frame (pass `active = false` when hidden/sleeping). */
+    paintLive(now: number, active: boolean) { highlighter.paint(now, active); },
+    /** Clear all live highlights and clip/scene markers. */
+    clearLive() { highlighter.clear(); },
     /** Mark code as just run, for a moment. */
     flash(from: number, to: number) {
       if (to <= from) return;

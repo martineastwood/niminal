@@ -12,6 +12,9 @@ class Player extends AudioWorkletProcessor {
     this.running = false;
     this.epoch = 0;
     this.waiting = true; // nothing has arrived since the start or a restart, so a dry queue is expected
+    this.peakL = 0;
+    this.peakR = 0;
+    this.sentZero = true;
     this.port.onmessage = (event) => {
       if (!event.data.link) return;
       this.link = event.data.link;
@@ -33,6 +36,12 @@ class Player extends AudioWorkletProcessor {
 
   report(underrun = false) {
     this.link?.postMessage({ played: this.played, underrun, epoch: this.epoch });
+    if (this.peakL > 0 || this.peakR > 0 || !this.sentZero) {
+      this.port.postMessage({ peaks: [this.peakL, this.peakR] });
+      this.sentZero = this.peakL === 0 && this.peakR === 0;
+    }
+    this.peakL = 0;
+    this.peakR = 0;
     this.sinceReport = 0;
   }
 
@@ -66,6 +75,18 @@ class Player extends AudioWorkletProcessor {
     } else {
       this.dry = false;
     }
+    const left = out[0];
+    const right = out[1] ?? left;
+    let pL = this.peakL;
+    let pR = this.peakR;
+    for (let i = 0; i < at; i += 2) {
+      const aL = Math.abs(left[i]);
+      const aR = Math.abs(right[i]);
+      if (aL > pL) pL = aL;
+      if (aR > pR) pR = aR;
+    }
+    this.peakL = pL;
+    this.peakR = pR;
     if (++this.sinceReport >= 8) this.report();
     return true;
   }

@@ -22,7 +22,17 @@ export type Status = {
     /** how many beats a bar has */
     beats_per_bar: number;
     voices: number;
-    clips: { name: string; running: boolean; muted: boolean }[];
+    clips: {
+      name: string;
+      instrument?: string;
+      running: boolean;
+      muted: boolean;
+      length?: number;
+      endless?: boolean;
+      cycles?: number | null;
+      lanes?: { events: { start: number; src: [number, number] | null; eval: number | null }[] }[];
+    }[];
+    scenes?: { name: string; clips: string[]; running: number }[];
     controls: { name: string; value: number; target: number; unit: string | null }[];
   } | null;
 };
@@ -38,9 +48,12 @@ export function createEngine(hooks: {
   onBroken: () => void;
   /** the audio started or stopped running: a phone call, a dialog or the screen locking can stop it */
   onAudioState?: (state: string) => void;
+  /** speaker-synced stereo output peaks, reported by the audio worklet */
+  onMeter?: (peaks: [number, number]) => void;
 }) {
   let nextId = 1;
   let sessionOn = false;
+  let sleeping = false;
   let ctx: AudioContext | undefined;
   let audioReady: Promise<void> | undefined;
 
@@ -50,7 +63,7 @@ export function createEngine(hooks: {
   worker.onmessage = (e) => {
     // the live session talks without being asked: how it is doing, and if it was lost
     if (e.data.kind === 'live-status') return hooks.onStatus(e.data);
-    if (e.data.kind === 'live-lost') { sessionOn = false; hooks.onLost(); return; }
+    if (e.data.kind === 'live-lost') { sessionOn = false; sleeping = false; hooks.onLost(); return; }
     pending.get(e.data.id)?.(e.data.result);
     pending.delete(e.data.id);
   };
@@ -89,6 +102,9 @@ export function createEngine(hooks: {
       await c.audioWorklet.addModule('/web/playback-worklet.js');
       const node = new AudioWorkletNode(c, 'niminal-player', { outputChannelCount: [2] });
       node.connect(c.destination);
+      node.port.onmessage = (e) => {
+        if (e.data?.peaks) hooks.onMeter?.(e.data.peaks);
+      };
       const channel = new MessageChannel();
       node.port.postMessage({ link: channel.port1 }, [channel.port1]);
       await ask({ kind: 'live-link', link: channel.port2 }, [channel.port2]);
@@ -118,33 +134,45 @@ export function createEngine(hooks: {
     resume: async () => { try { await ctx?.resume(); } catch {} },
     ensureAudio,
     get sessionOn() { return sessionOn; },
+    /** True when the user stopped playback to sleep the engine and save CPU. */
+    get sleeping() { return sleeping; },
     /** Load the engine in the background so the first run is quick. */
     warm: () => ask({ kind: 'warm' }),
     /** Render a whole piece offline. */
     render: (source: string, bars: number) => ask<RenderResult>({ kind: 'render', source, bars }),
     /** Start the piece as a live session (replacing any), all of it, now. */
-    async start(source: string): Promise<LiveReply> {
+    async start(source: string, origin = 0): Promise<LiveReply> {
+      sleeping = false;
       await ensureAudio();
-      const reply = await ask<LiveReply>({ kind: 'live-start', source, sampleRate: context().sampleRate });
+      const reply = await ask<LiveReply>({ kind: 'live-start', source, sampleRate: context().sampleRate, origin });
       if (reply.ok) sessionOn = true;
       return reply;
     },
     /** Run a piece of code in the session. `when` says when it lands (`now`, `beat`, `bar`, `next 4bars`...);
      *  without it each change lands where it asks. Positions in a failure are within `source`. */
-    run(source: string, when = '') {
+    run(source: string, when = '', origin = 0) {
+      sleeping = false;
       void ctx?.resume();
-      return ask<LiveReply>({ kind: 'live-eval', source, when });
+      return ask<LiveReply>({ kind: 'live-eval', source, when, origin });
     },
     /** Move a control of the piece now. `unit` is what the value is in (`hz`, `db`), if anything. */
     control: (name: string, value: number, unit = '') =>
       ask<{ ok: true } | { ok: false; message: string }>({ kind: 'live-control', name, value, unit }),
-    /** Silence everything, keeping the session. */
-    async hush() { if (sessionOn) await ask({ kind: 'live-hush' }); },
-    /** End the session. */
+    /** Silence everything and sleep the worker + audio context to save CPU, keeping the session ready to wake. */
+    async hush(): Promise<Status['status']> {
+      if (!sessionOn) return null;
+      sleeping = true;
+      const reply = await ask<{ ok: true; status?: Status['status'] }>({ kind: 'live-hush' });
+      try { await ctx?.suspend(); } catch {}
+      return reply.status ?? null;
+    },
+    /** End the session and suspend the audio context. */
     async stop() {
       if (!sessionOn) return;
       sessionOn = false;
+      sleeping = false;
       await ask({ kind: 'live-stop' });
+      try { await ctx?.suspend(); } catch {}
     },
   };
 }

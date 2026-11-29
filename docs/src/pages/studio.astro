@@ -29,10 +29,16 @@ const examples: [string, string, number][] = [
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0b0b0b" />
+    <meta name="theme-color" id="theme-color" content="#0b0b0b" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="niminal" />
     <title>niminal studio</title>
     <meta name="description" content="Write niminal in the browser and hear it. The engine runs in your browser as WebAssembly: nothing to install." />
+    <link rel="manifest" href="/studio-manifest.webmanifest" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
@@ -47,6 +53,8 @@ const examples: [string, string, number][] = [
         var root = document.documentElement;
         root.setAttribute('data-mode', light ? 'paper' : 'ink');
         root.setAttribute('data-theme', light ? 'light' : 'dark');
+        var tc = document.getElementById('theme-color');
+        if (tc) tc.setAttribute('content', light ? '#f4f1ea' : '#0b0b0b');
       })();
     </script>
   </head>
@@ -73,7 +81,12 @@ const examples: [string, string, number][] = [
       <div class="st-bar">
         <button class="btn btn-solid" id="runall" disabled title="Start the whole piece from the top (Ctrl/Cmd + Shift + Enter)">▶ Run all</button>
         <button class="btn" id="stop" disabled title="Silence everything; Run plays again" aria-label="Stop"><span aria-hidden="true">■</span><span class="st-label"> Stop</span></button>
-        <div class="st-transport" aria-hidden="true"><span class="st-beats" id="beats"></span><span class="st-now" id="now"></span></div>
+        <div class="st-transport">
+          <span class="st-beats" id="beats" aria-hidden="true"></span>
+          <div class="st-meter" id="meter" title="Output level (tap to clear clip)" aria-hidden="true"></div>
+          <span class="st-now" id="now"></span>
+          <button type="button" class="st-health" id="health" hidden aria-label="Engine health"></button>
+        </div>
         <span class="spacer"></span>
         <div class="st-slot" id="slot-bar">
           <label class="st-piece" id="piece-label">
@@ -109,6 +122,21 @@ const examples: [string, string, number][] = [
                 <button class="btn" id="download" disabled>Download WAV</button>
               </div>
             </details>
+            <div class="st-more-app">
+              <h3>Studio</h3>
+              <div class="st-more-row">
+                <div class="ground" role="group" aria-label="Colour scheme">
+                  <button data-ground="ink">ink</button><button data-ground="paper">paper</button>
+                </div>
+                <label class="st-wrap-toggle"><input type="checkbox" id="wrap-toggle" checked /> Wrap lines</label>
+                <span class="st-offline-badge" id="offline-badge" hidden>Offline</span>
+              </div>
+              <div class="st-more-links">
+                <a href="/guide/getting-started/">Docs</a>
+                <a href="/reference/opcodes/">Opcodes</a>
+                <a href="/guide/live-coding/">Live coding</a>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -117,7 +145,7 @@ const examples: [string, string, number][] = [
 
       <div class="st-tabs" role="tablist" aria-label="Show">
         <button role="tab" data-pane="code" aria-selected="true">Code</button>
-        <button role="tab" data-pane="perform" aria-selected="false">Perform</button>
+        <button role="tab" data-pane="perform" aria-selected="false">Perform<span class="st-tab-count" id="perform-count"></span></button>
       </div>
 
       <div class="st-main">
@@ -126,16 +154,28 @@ const examples: [string, string, number][] = [
           <div class="st-toast" id="toast" role="status" aria-live="polite"></div>
         </section>
         <aside class="st-perform" aria-label="Perform">
-          <section class="st-section st-section-clips">
-          <div class="st-perform-head">
-            <h2>Clips</h2>
+          <div class="st-perform-bar">
+            <div class="st-tempo" aria-label="Tempo">
+              <button type="button" class="btn st-tempo-step" id="bpm-down" disabled aria-label="Slower">−</button>
+              <span class="st-tempo-val" id="bpm-val">120 bpm</span>
+              <button type="button" class="btn st-tempo-step" id="bpm-up" disabled aria-label="Faster">+</button>
+              <button type="button" class="btn st-tempo-tap" id="bpm-tap" disabled title="Tap in time to set tempo">Tap</button>
+            </div>
             <label class="st-lands">lands
-              <select id="lands" aria-label="When a clip change lands">
+              <select id="lands" aria-label="When a clip or scene change lands">
                 <option value="">next bar</option>
                 <option value="beat">next beat</option>
                 <option value="now">at once</option>
               </select>
             </label>
+          </div>
+          <section class="st-section st-section-clips">
+          <div class="st-scenes-wrap" id="scenes-wrap" hidden>
+            <div class="st-perform-head"><h2>Scenes</h2></div>
+            <div class="st-scenes" id="scenes"></div>
+          </div>
+          <div class="st-perform-head">
+            <h2>Clips</h2>
           </div>
           <div class="st-clips" id="clips"></div>
           <p class="st-empty" id="clips-empty">Press <b>Run all</b>. Each clip in the piece appears here: tap one to start or stop it.</p>
@@ -200,9 +240,14 @@ const examples: [string, string, number][] = [
     <script>
       import { createEditor } from '../web/editor';
       import { setupKeyRow } from '../web/keys';
+      import { createStereoMeter } from '../web/meter';
+      import { createWakeLock, registerStudioSW } from '../web/pwa';
       import { openStore, type Store } from '../web/storage';
       import { makeZip, readZip } from '../web/zip';
-      import { annotatedRanges, clipCode, describe, format, positionOf, valueAt, type ControlSpec, type PerformCommand, type PerformState, type Range } from '../web/perform';
+      import {
+        annotatedRanges, commandCode, describe, format, positionOf, sceneStates, valueAt,
+        type ControlSpec, type PerformCommand, type PerformState, type Range, type SceneSpec,
+      } from '../web/perform';
       import {
         byteToIndex, createEngine, decodePiece, encodePiece, lineColumn, shiftDiagnostics, wavFile,
         type Diagnostic, type Status,
@@ -224,8 +269,24 @@ const examples: [string, string, number][] = [
       const errors = $('errors');
       const progress = $('progress');
       const now = $('now');
+      const healthButton = $<HTMLButtonElement>('health');
+      const performCount = $('perform-count');
+      const offlineBadge = $('offline-badge');
+      const meter = createStereoMeter($('meter'));
+      const wakeLock = createWakeLock();
+      registerStudioSW();
+      const syncOnline = () => { offlineBadge.hidden = navigator.onLine; };
+      window.addEventListener('online', syncOnline);
+      window.addEventListener('offline', syncOnline);
+      syncOnline();
+      const scenesWrap = $('scenes-wrap');
+      const sceneList = $('scenes');
       const clipList = $('clips');
       const clipsEmpty = $('clips-empty');
+      const bpmDown = $<HTMLButtonElement>('bpm-down');
+      const bpmUp = $<HTMLButtonElement>('bpm-up');
+      const bpmTap = $<HTMLButtonElement>('bpm-tap');
+      const bpmVal = $('bpm-val');
       const slidersBox = $('sliders');
       const slidersEmpty = $('sliders-empty');
       const lands = $<HTMLSelectElement>('lands');
@@ -275,32 +336,87 @@ const examples: [string, string, number][] = [
           const mode = b.dataset.ground as 'ink' | 'paper';
           root.setAttribute('data-mode', mode);
           root.setAttribute('data-theme', mode === 'paper' ? 'light' : 'dark');
+          document.getElementById('theme-color')?.setAttribute('content', mode === 'paper' ? '#f4f1ea' : '#0b0b0b');
           try { localStorage.setItem('starlight-theme', mode === 'paper' ? 'light' : 'dark'); } catch {}
           code.applyGround();
         }));
 
-      // ---- Perform: the clips and sliders of the running piece, from its description
+      // ---- Perform: the scenes, clips and sliders of the running piece, from its description
       let ranges = new Map<string, Range>();
       let rangesFor: unknown;
+      const sceneBoxes = new Map<string, { button: HTMLButtonElement; count: HTMLElement; caption: HTMLElement }>();
+      let sceneNames = '';
+      let currentScenes: SceneSpec[] = [];
       const clipBoxes = new Map<string, { button: HTMLButtonElement; caption: HTMLElement }>();
       let clipNames = '';
       const sliderRows = new Map<string, { input: HTMLInputElement; readout: HTMLOutputElement; spec: ControlSpec; held: boolean; moved: number }>();
       let sliderKey = '';
+      const isMac = /Mac|iPad|iPhone|iPod/i.test(navigator.platform || navigator.userAgent);
+      const modSymbol = isMac ? '⌘' : 'Ctrl+';
 
-      /** What a clip button or a slider asks for. The same commands could come from another device. */
+      /** What a clip button, scene pad, tempo button, or slider asks for. */
       async function perform(command: PerformCommand) {
-        if (command.kind === 'control') { await engine.control(command.name, command.value, command.unit); return; }
-        // the clip answers at once: it is waiting, and says for how long, until the change lands
+        if (command.kind === 'control') { code.movedControl(command.name); await engine.control(command.name, command.value, command.unit); return; }
+        if (command.kind === 'tempo') {
+          const bpm = Math.max(40, Math.min(240, Math.round(command.bpm)));
+          const reply = await engine.run(commandCode({ kind: 'tempo', bpm }), command.when ?? 'now');
+          if (reply.ok) {
+            clock.bpm = bpm;
+            bpmVal.textContent = `${bpm} bpm`;
+            setStatus(`Tempo ${bpm} bpm.`);
+          } else {
+            setStatus(reply.message || 'Could not change tempo.');
+          }
+          return;
+        }
+        const key = `${command.kind}:${command.name}`;
+        // the pad answers at once: it is waiting, and says for how long, until the change lands
         const wait: Waiting = { action: command.action, landed: null, since: performance.now() };
-        waiting.set(command.name, wait);
+        waiting.set(key, wait);
         showWaiting();
-        const reply = await engine.run(clipCode(command), command.when ?? '');
+        const reply = await engine.run(commandCode(command), command.when ?? '');
         const verb = { start: 'starts', stop: 'stops' }[command.action];
         if (reply.ok) wait.landed = { bar: reply.landed.bar, beat: reply.landed.beat };
-        else waiting.delete(command.name);
+        else waiting.delete(key);
         setStatus(reply.ok ? `${command.name} ${verb} at bar ${reply.landed.bar}.` : (reply.message || `Could not ${command.action} ${command.name}.`));
         showWaiting();
       }
+
+      // ---- Tempo nudge and Tap Tempo
+      const nudgeTempo = (delta: number) => {
+        if (!engine.sessionOn) return;
+        void perform({ kind: 'tempo', bpm: Math.round(clock.bpm) + delta, when: 'now' });
+      };
+      bpmDown.addEventListener('click', (e) => nudgeTempo(e.shiftKey ? -1 : -2));
+      bpmUp.addEventListener('click', (e) => nudgeTempo(e.shiftKey ? 1 : 2));
+      let tapTimes: number[] = [];
+      bpmTap.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        if (!engine.sessionOn) return;
+        const nowMs = performance.now();
+        if (tapTimes.length > 0 && nowMs - tapTimes[tapTimes.length - 1] > 2500) tapTimes = [];
+        tapTimes.push(nowMs);
+        if (tapTimes.length > 5) tapTimes.shift();
+        if (tapTimes.length >= 2) {
+          let sum = 0;
+          for (let i = 1; i < tapTimes.length; i++) sum += tapTimes[i] - tapTimes[i - 1];
+          const avgMs = sum / (tapTimes.length - 1);
+          const tapped = Math.max(40, Math.min(240, Math.round(60_000 / avgMs)));
+          void perform({ kind: 'tempo', bpm: tapped, when: 'now' });
+        }
+      });
+
+      // ---- Cmd/Ctrl + 1..9 launches or stops scenes 1..9 (matching Stage)
+      window.addEventListener('keydown', (e) => {
+        if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+        if (e.key < '1' || e.key > '9') return;
+        const idx = Number(e.key) - 1;
+        const scene = currentScenes[idx];
+        if (!scene || !engine.sessionOn) return;
+        e.preventDefault();
+        const state = sceneStates(currentScenes).get(scene.name)?.state;
+        void perform({ kind: 'scene', name: scene.name, action: state === 'playing' ? 'stop' : 'start', when: lands.value });
+      });
 
       // ---- the clock the page keeps, between the engine's reports: where the music is that you can hear now
       const clock = { bar: 1, beat: 1, bpm: 120, at: 0, behind: 0, perBar: 4, on: false };
@@ -314,12 +430,12 @@ const examples: [string, string, number][] = [
       // audio that has stopped (a call, a lock, a dialog) is said so, and comes back at a tap: the dots must not run on without it
       const pausedBanner = $('paused');
       function showAudio() {
-        const stopped = engine.sessionOn && engine.audioState !== 'running';
+        const stopped = engine.sessionOn && !engine.sleeping && engine.audioState !== 'running';
         pausedBanner.hidden = !stopped;
       }
       pausedBanner.addEventListener('click', () => { void engine.resume().then(showAudio); });
-      document.addEventListener('pointerdown', () => { if (engine.sessionOn && engine.audioState !== 'running') void engine.resume().then(showAudio); }, true);
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { void engine.resume().then(showAudio); } });
+      document.addEventListener('pointerdown', () => { if (engine.sessionOn && !engine.sleeping && engine.audioState !== 'running') void engine.resume().then(showAudio); }, true);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && engine.sessionOn && !engine.sleeping) { void engine.resume().then(showAudio); } });
       let shownBeat = -1;
       function showBeats() {
         const box = $('beats');
@@ -330,28 +446,95 @@ const examples: [string, string, number][] = [
         if (at === shownBeat) return;
         shownBeat = at;
         [...box.children].forEach((dot, i) => dot.toggleAttribute('data-now', i === at));
+        clipList.toggleAttribute('data-downbeat', at === 0);
+        clipList.toggleAttribute('data-beat', at >= 0 && at % 2 === 0);
       }
-      /** The caption of every clip that is waiting for a boundary: what it will do, and in how many beats. */
+      /** The caption of every clip or scene that is waiting for a boundary: what it will do, and in how many beats. */
       function showWaiting() {
-        for (const [name, wait] of waiting) {
-          const box = clipBoxes.get(name);
-          if (!box) { waiting.delete(name); continue; }
-          const verb = { start: 'starts', stop: 'stops' }[wait.action];
+        for (const [key, wait] of waiting) {
+          const [kind, name] = key.split(':');
+          const box = kind === 'scene' ? sceneBoxes.get(name) : clipBoxes.get(name);
+          if (!box) { waiting.delete(key); continue; }
+          const verb = ({ start: 'starts', stop: 'stops' } as Record<string, string>)[wait.action] ?? wait.action;
           let text = `${verb}…`;
           if (wait.landed) {
             const left = (wait.landed.bar - 1) * clock.perBar + (wait.landed.beat - 1) - heard();
-            // the change has landed in the engine's books, so the clip is only waiting for the sound
+            // the change has landed in the engine's books, so the pad is only waiting for the sound
             text = left > 1.5 ? `${verb} in ${Math.round(left)} beats` : left > 0.5 ? `${verb} next beat` : `${verb} now`;
           }
           box.button.dataset.waiting = wait.action;
           box.caption.textContent = text;
           // give up on a change that never shows
-          if (performance.now() - wait.since > 30_000) waiting.delete(name);
+          if (performance.now() - wait.since > 30_000) waiting.delete(key);
         }
-        for (const [name, box] of clipBoxes) if (!waiting.has(name)) { delete box.button.dataset.waiting; box.caption.textContent = ''; }
+        for (const [name, box] of clipBoxes) if (!waiting.has(`clip:${name}`)) { delete box.button.dataset.waiting; box.caption.textContent = ''; }
+        for (const [name, box] of sceneBoxes) if (!waiting.has(`scene:${name}`)) { delete box.button.dataset.waiting; box.caption.textContent = ''; }
       }
-      const animate = () => { showBeats(); showWaiting(); requestAnimationFrame(animate); };
+      const animate = (t: number) => {
+        showBeats();
+        showWaiting();
+        meter.frame(t);
+        const codeVisible = !narrow.matches || shell.dataset.pane === 'code';
+        code.paintLive(t, clock.on && !engine.sleeping && engine.audioState === 'running' && codeVisible);
+        requestAnimationFrame(animate);
+      };
       requestAnimationFrame(animate);
+
+      function showScenes(state: PerformState) {
+        currentScenes = state.scenes;
+        scenesWrap.hidden = state.scenes.length === 0;
+        const names = state.scenes.map((s) => s.name).join('|');
+        if (names !== sceneNames) {
+          sceneNames = names;
+          sceneList.replaceChildren();
+          sceneBoxes.clear();
+          state.scenes.forEach((scene, index) => {
+            const button = document.createElement('button');
+            button.className = 'st-scene';
+            const top = document.createElement('div');
+            top.className = 'st-scene-top';
+            const label = document.createElement('span');
+            label.className = 'st-scene-name';
+            label.textContent = scene.name;
+            const count = document.createElement('span');
+            count.className = 'st-scene-count';
+            top.append(label, count);
+            const bottom = document.createElement('div');
+            bottom.className = 'st-scene-bottom';
+            const caption = document.createElement('small');
+            bottom.append(caption);
+            if (index < 9) {
+              const shortcut = document.createElement('kbd');
+              shortcut.className = 'st-scene-key';
+              shortcut.textContent = `${modSymbol}${index + 1}`;
+              bottom.append(shortcut);
+            }
+            button.append(top, bottom);
+            button.addEventListener('click', () => {
+              const curState = sceneStates(currentScenes).get(scene.name)?.state;
+              void perform({ kind: 'scene', name: scene.name, action: curState === 'playing' ? 'stop' : 'start', when: lands.value });
+            });
+            sceneList.append(button);
+            sceneBoxes.set(scene.name, { button, count, caption });
+          });
+        }
+        const states = sceneStates(state.scenes);
+        for (const scene of state.scenes) {
+          const box = sceneBoxes.get(scene.name);
+          if (!box) continue;
+          const info = states.get(scene.name) ?? { state: 'off' as const };
+          box.button.dataset.state = info.state;
+          box.count.textContent = `${scene.running}/${scene.clips.length}`;
+          const key = `scene:${scene.name}`;
+          const wait = waiting.get(key);
+          if (wait) {
+            const done = wait.action === 'start' ? info.state === 'playing' : info.state !== 'playing';
+            const left = wait.landed ? (wait.landed.bar - 1) * clock.perBar + (wait.landed.beat - 1) - heard() : Infinity;
+            if (done) wait.doneAt ??= performance.now();
+            if ((done && (left < 0.2 || performance.now() - (wait.doneAt ?? 0) > 700)) || left < -2) waiting.delete(key);
+          }
+        }
+      }
 
       function showClips(state: PerformState) {
         const names = state.clips.map((c) => c.name).join('|');
@@ -369,7 +552,7 @@ const examples: [string, string, number][] = [
             const caption = document.createElement('small');
             button.append(label, caption);
             button.addEventListener('click', () => {
-              const on = button.hasAttribute('data-on');
+              const on = button.hasAttribute('data-on') || button.hasAttribute('data-muted');
               void perform({ kind: 'clip', name: clip.name, action: on ? 'stop' : 'start', when: lands.value });
             });
             box.append(button);
@@ -385,12 +568,16 @@ const examples: [string, string, number][] = [
           box.button.toggleAttribute('data-muted', clip.muted);
           // the wait is over when the clip shows what was asked, a moment after the sound should have started, and
           // never later than that: a caption must not outlive the change
-          const wait = waiting.get(clip.name);
+          const key = `clip:${clip.name}`;
+          const wait = waiting.get(key);
           if (wait) {
-            const done = { start: clip.running && !clip.muted, stop: !clip.running }[wait.action];
+            const done = ({
+              start: clip.running && !clip.muted,
+              stop: !clip.running,
+            } as Record<string, boolean>)[wait.action];
             const left = wait.landed ? (wait.landed.bar - 1) * clock.perBar + (wait.landed.beat - 1) - heard() : Infinity;
             if (done) wait.doneAt ??= performance.now();
-            if ((done && (left < 0.2 || performance.now() - (wait.doneAt ?? 0) > 700)) || left < -2) waiting.delete(clip.name);
+            if ((done && (left < 0.2 || performance.now() - (wait.doneAt ?? 0) > 700)) || left < -2) waiting.delete(key);
           }
         }
       }
@@ -441,19 +628,50 @@ const examples: [string, string, number][] = [
         }
       }
 
+      let lastHealthDetail = '';
+      healthButton.addEventListener('click', () => {
+        if (lastHealthDetail) say(lastHealthDetail);
+      });
+
+      function clearLiveUi() {
+        now.textContent = '';
+        clock.on = false;
+        healthButton.hidden = true;
+        performCount.textContent = '';
+        for (const b of [bpmDown, bpmUp, bpmTap]) b.disabled = true;
+        meter.clear();
+        code.clearLive();
+        wakeLock.setActive(false);
+      }
+
       function showSession(m: Status) {
         const s = m.status;
-        if (!s) { now.textContent = ''; clock.on = false; return; }
+        if (!s) { clearLiveUi(); return; }
         now.textContent = `bar ${s.bar} · ${Math.round(s.bpm)} bpm`;
-        now.title = `engine load ${(m.load * 100).toFixed(0)}%, ${m.buffered.toFixed(2)} s ahead, ${m.underruns} gaps`;
-        now.toggleAttribute('data-warn', m.underruns > 0 || m.load > 0.85);
+        bpmVal.textContent = `${Math.round(s.bpm)} bpm`;
+        for (const b of [bpmDown, bpmUp, bpmTap]) b.disabled = false;
+        const loadPct = Math.round(m.load * 100);
+        lastHealthDetail = `Engine load ${loadPct}% · ${s.voices} voice${s.voices === 1 ? '' : 's'} · ${Math.round(m.buffered * 1000)} ms buffer${m.underruns > 0 ? ` · ${m.underruns} dropout${m.underruns === 1 ? '' : 's'}` : ''}`;
+        now.title = lastHealthDetail;
+        const warn = m.underruns > 0 || m.load > 0.85;
+        const warm = !warn && m.load > 0.6;
+        now.toggleAttribute('data-warn', warn);
+        healthButton.hidden = false;
+        healthButton.dataset.state = warn ? 'warn' : warm ? 'warm' : 'ok';
+        healthButton.textContent = m.underruns > 0 ? `dropouts (${m.underruns})` : `${loadPct}%`;
+        healthButton.title = lastHealthDetail;
         showAudio();
+        wakeLock.setActive(engine.sessionOn && engine.audioState === 'running');
         // the clock the page keeps follows what the engine says, and what it has buffered ahead of the speakers
         clock.bar = s.bar; clock.beat = s.beat; clock.bpm = s.bpm; clock.at = performance.now(); clock.behind = m.buffered; clock.on = true;
         clock.perBar = Number.isFinite(s.beats_per_bar) ? Math.max(1, Math.round(s.beats_per_bar)) : 4;
         // the ranges are read again when the text has changed
         if (rangesFor !== code.view.state.doc) { rangesFor = code.view.state.doc; ranges = annotatedRanges(code.value); }
         const state = describe(s, ranges);
+        const runningNames = state.clips.filter((c) => c.running && !c.muted).map((c) => c.name);
+        code.updateLive(m);
+        performCount.textContent = runningNames.length > 0 ? String(runningNames.length) : '';
+        showScenes(state);
         showClips(state);
         showSliders(state);
       }
@@ -498,9 +716,10 @@ const examples: [string, string, number][] = [
       const confirmed = async (text: string, ok: string) => (await dialog(text, { ok })) !== null;
 
       const engine = createEngine({
-        onAudioState: () => showAudio(),
+        onAudioState: () => { showAudio(); wakeLock.setActive(engine.sessionOn && !engine.sleeping && engine.audioState === 'running'); },
+        onMeter: (peaks) => meter.push(peaks),
         onStatus: showSession,
-        onLost: () => { setStatus('The engine stopped unexpectedly. Run all starts it again.'); now.textContent = ''; clock.on = false; },
+        onLost: () => { setStatus('The engine stopped unexpectedly. Run all starts it again.'); clearLiveUi(); },
         onBroken: () => setStatus('The engine could not be loaded in this browser.'),
       });
       const code = createEditor({
@@ -509,6 +728,16 @@ const examples: [string, string, number][] = [
         onRun: () => void runPart(),
         onRunAll: () => void runAll(),
         onChange: saveSoon,
+      });
+      const wrapToggle = $<HTMLInputElement>('wrap-toggle');
+      try {
+        const savedWrap = localStorage.getItem('niminal-studio-wrap');
+        if (savedWrap !== null) wrapToggle.checked = savedWrap !== '0';
+      } catch {}
+      code.setWrap(wrapToggle.checked);
+      wrapToggle.addEventListener('change', () => {
+        code.setWrap(wrapToggle.checked);
+        try { localStorage.setItem('niminal-studio-wrap', wrapToggle.checked ? '1' : '0'); } catch {}
       });
       setupKeyRow($('keys'), code, () => void runPart());
 
@@ -567,6 +796,7 @@ const examples: [string, string, number][] = [
 
       // ---- the live session
       let busy = false;
+      let nextEvalId = 1;
 
       async function runAll() {
         if (busy || runButton.disabled) return;
@@ -575,12 +805,14 @@ const examples: [string, string, number][] = [
         try {
           setStatus('Starting…');
           const text = code.value;
-          const reply = await engine.start(text);
+          const evalId = nextEvalId++;
+          const reply = await engine.start(text, evalId);
           if (!reply.ok) {
             setStatus(reply.internal ? 'The engine stopped unexpectedly.' : 'There is a mistake in the piece, so it did not start.');
             showErrors(text, reply.diagnostics, reply.message);
             return;
           }
+          code.recordEval(evalId, 0, text);
           showErrors(text, [], '');
           code.flash(0, code.view.state.doc.length);
           setStatus('Playing. Tap a clip to start or stop it, or ▶ in the margin to run a line of code (↻ updates a definition).');
@@ -599,13 +831,16 @@ const examples: [string, string, number][] = [
         stopPlaying();
         try {
           const text = code.value;
-          const reply = await engine.run(text.slice(part.from, part.to));
+          const snippet = text.slice(part.from, part.to);
+          const evalId = nextEvalId++;
+          const reply = await engine.run(snippet, '', evalId);
           if (!reply.ok) {
             // the engine located the mistakes within the piece it was given: move them into the whole text
             setStatus(reply.internal ? 'The engine stopped unexpectedly.' : 'There is a mistake in that code, so it was not run.');
             showErrors(text, shiftDiagnostics(text, part.from, reply.diagnostics), reply.message);
             return;
           }
+          code.recordEval(evalId, part.from, snippet);
           showErrors(text, [], '');
           code.flash(part.from, part.to);
           say(`${describeChanges(reply.landed.changes)}. Heard from bar ${reply.landed.bar}.`);
@@ -615,15 +850,34 @@ const examples: [string, string, number][] = [
       async function stopAll() {
         stopPlaying();
         if (!engine.sessionOn) return;
-        await engine.hush();
-        setStatus('Stopped. Run block plays again, and Run all starts the piece from the top.');
+        const quiet = await engine.hush();
+        waiting.clear();
+        showWaiting();
+        clock.on = false;
+        now.textContent = quiet ? `stopped · ${Math.round(quiet.bpm)} bpm` : '';
+        healthButton.hidden = false;
+        healthButton.dataset.state = 'sleep';
+        healthButton.textContent = 'sleeping';
+        lastHealthDetail = 'Engine sleeping (0% CPU). Tap any clip, scene, or Run to wake it.';
+        healthButton.title = lastHealthDetail;
+        meter.clear();
+        code.clearLive();
+        performCount.textContent = '';
+        if (quiet) {
+          const state = describe(quiet, ranges);
+          showScenes(state);
+          showClips(state);
+        }
+        showAudio();
+        wakeLock.setActive(false);
+        setStatus('Stopped (engine sleeping). Tap a clip, scene, or Run to wake it.');
       }
 
       async function reset() {
         if (code.value !== pristine && !(await confirmed('Put the piece back as it was? Your changes will be lost.', 'Put it back'))) return;
         stopPlaying();
         await engine.stop();
-        now.textContent = ''; clock.on = false;
+        clearLiveUi();
         waiting.clear();
         code.value = pristine;
         showErrors(pristine, [], '');
@@ -649,7 +903,7 @@ const examples: [string, string, number][] = [
         const ctx = engine.context();
         // the live session and a render would play over each other
         await engine.stop();
-        now.textContent = ''; clock.on = false;
+        clearLiveUi();
         play.disabled = true;
         download.disabled = true;
         const text = code.value;
@@ -922,7 +1176,7 @@ const examples: [string, string, number][] = [
         await saveNow();
         stopPlaying();
         await engine.stop();
-        now.textContent = ''; clock.on = false;
+        clearLiveUi();
         waiting.clear();
         history.replaceState(null, '', location.pathname);
         const record = isMine(key) ? await store?.pieces.get(key) : undefined;

@@ -69,7 +69,7 @@ pub extern "C" fn niminal_live_text_length() -> usize {
 /// # Safety
 /// `source` points to `length` readable bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn niminal_live_start(source: *const u8, length: usize, sample_rate: f32) -> i32 {
+pub unsafe extern "C" fn niminal_live_start(source: *const u8, length: usize, sample_rate: f32, origin: u32) -> i32 {
     // SAFETY: the caller's contract.
     let bytes = unsafe { std::slice::from_raw_parts(source, length) };
     let Ok(text) = std::str::from_utf8(bytes) else {
@@ -77,7 +77,7 @@ pub unsafe extern "C" fn niminal_live_start(source: *const u8, length: usize, sa
         return 1;
     };
     // built outside `with`: starting compiles, and a panic must not leave the state borrowed
-    let started = LiveSession::start(text, sample_rate);
+    let started = LiveSession::start_with_origin(text, sample_rate, u64::from(origin));
     with(|s| match started {
         Ok((session, landed)) => {
             s.text = landed_json(&landed);
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn niminal_live_start(source: *const u8, length: usize, sa
 /// # Safety
 /// `source` points to `length` readable bytes and `when` to `when_length`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn niminal_live_eval(source: *const u8, length: usize, when: *const u8, when_length: usize) -> i32 {
+pub unsafe extern "C" fn niminal_live_eval(source: *const u8, length: usize, when: *const u8, when_length: usize, origin: u32) -> i32 {
     // SAFETY: the caller's contract.
     let bytes = unsafe { std::slice::from_raw_parts(source, length) };
     let text = String::from_utf8_lossy(bytes).into_owned();
@@ -111,7 +111,7 @@ pub unsafe extern "C" fn niminal_live_eval(source: *const u8, length: usize, whe
             s.text = failure_json(&LiveFailure::Other("the engine is not running: run the piece first".into()));
             return 1;
         };
-        match session.eval(&text, quantize.as_deref()) {
+        match session.eval_with_origin(&text, quantize.as_deref(), u64::from(origin)) {
             Ok(landed) => {
                 s.text = landed_json(&landed);
                 0

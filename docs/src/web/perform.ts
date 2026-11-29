@@ -16,19 +16,46 @@ export type ControlSpec = {
 };
 
 export type ClipSpec = { name: string; running: boolean; muted: boolean };
+export type SceneSpec = { name: string; clips: string[]; running: number };
+export type SceneState = 'playing' | 'included' | 'partial' | 'off';
 
 export type PerformState = {
   transport: { bar: number; beat: number; bpm: number } | null;
+  scenes: SceneSpec[];
   clips: ClipSpec[];
   controls: ControlSpec[];
 };
 
 export type PerformCommand =
   | { kind: 'control'; name: string; value: number; unit: Range['unit'] }
-  | { kind: 'clip'; name: string; action: 'start' | 'stop'; when?: string };
+  | { kind: 'clip'; name: string; action: 'start' | 'stop'; when?: string }
+  | { kind: 'scene'; name: string; action: 'start' | 'stop'; when?: string }
+  | { kind: 'tempo'; bpm: number; when?: string };
 
-/** The code that carries out a clip command; controls are not code, they move directly. */
-export const clipCode = (c: Extract<PerformCommand, { kind: 'clip' }>) => `${c.name}.${c.action}`;
+/** The code that carries out a clip, scene, or tempo command; controls are not code, they move directly. */
+export const clipCode = (c: Extract<PerformCommand, { kind: 'clip' | 'scene' }>) => `${c.name}.${c.action}`;
+export const commandCode = (c: Exclude<PerformCommand, { kind: 'control' }>) =>
+  c.kind === 'tempo' ? `tempo ${Math.round(c.bpm)}bpm` : `${c.name}.${c.action}`;
+
+/**
+ * What a scene pad shows: `playing` when all its clips are running (unless a larger scene containing it is also
+ * fully running, in which case it is `included`), `partial` when some are running, and `off` otherwise.
+ */
+export function sceneStates(scenes: SceneSpec[]) {
+  const full = (scene: SceneSpec) => scene.clips.length > 0 && scene.running === scene.clips.length;
+  const inside = (small: SceneSpec, big: SceneSpec) =>
+    big.clips.length > small.clips.length && small.clips.every((name) => big.clips.includes(name));
+  const states = new Map<string, { state: SceneState; within?: string }>();
+  for (const scene of scenes) {
+    if (!full(scene)) {
+      states.set(scene.name, { state: scene.running > 0 ? 'partial' : 'off' });
+      continue;
+    }
+    const bigger = scenes.find((other) => full(other) && inside(scene, other));
+    states.set(scene.name, bigger ? { state: 'included', within: bigger.name } : { state: 'playing' });
+  }
+  return states;
+}
 
 // ---- ranges: said in a comment on the `ctl` line, or guessed from the control's unit and starting value
 
@@ -72,9 +99,10 @@ const asDecibels = (gain: number) => 20 * Math.log10(Math.max(gain, 1e-6));
 
 /** The Perform description of a running piece, from the engine's status and the ranges its source declares. */
 export function describe(status: Status['status'], ranges: Map<string, Range>): PerformState {
-  if (!status) return { transport: null, clips: [], controls: [] };
+  if (!status) return { transport: null, scenes: [], clips: [], controls: [] };
   return {
     transport: { bar: status.bar, beat: status.beat, bpm: status.bpm },
+    scenes: (status.scenes ?? []).map((s) => ({ name: s.name, clips: s.clips, running: s.running })),
     clips: status.clips.map((c) => ({ name: c.name, running: c.running, muted: c.muted })),
     controls: status.controls.map((c) => {
       const range = ranges.get(c.name) ?? guessRange(c.unit, c.unit === 'db' ? asDecibels(c.value) : c.value);
