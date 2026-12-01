@@ -14,6 +14,8 @@ const insert = (text: string, inside = 0) => (editor: CodeEditor) => {
 export function setupKeyRow(row: HTMLElement, editor: CodeEditor, onRun: () => void) {
   const keys: Key[] = [
     { label: '▶', aria: 'Run this block', run: () => onRun() },
+    { label: '−', aria: 'Decrease number on this line', run: (e) => { e.nudgeNumber(-1); } },
+    { label: '+', aria: 'Increase number on this line', run: (e) => { e.nudgeNumber(1); } },
     { label: '{ }', run: insert('{}', 1) },
     { label: '[ ]', run: insert('[]', 1) },
     { label: '( )', run: insert('()', 1) },

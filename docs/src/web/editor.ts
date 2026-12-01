@@ -112,6 +112,31 @@ const runGutter = (onRun: () => void) => gutter({
 
 export type CodeEditor = ReturnType<typeof createEditor>;
 
+/** The number under `column` in `line`, or the first one after it (ignoring comments and identifiers like `c4`). */
+function numberAt(line: string, column: number): { from: number; to: number; end: number } | null {
+  const comment = line.indexOf('//');
+  const found: { from: number; to: number; end: number }[] = [];
+  for (const match of line.matchAll(/(?<![\w.])\d+(?:\.\d+)?/g)) {
+    if (comment >= 0 && match.index >= comment) break;
+    let from = match.index;
+    if (line[from - 1] === '-' && !/[\w)\]]/.test(line[from - 2] ?? ' ')) from -= 1;
+    const to = match.index + match[0].length;
+    found.push({ from, to, end: to + (/^[a-z%]*/i.exec(line.slice(to))?.[0].length ?? 0) });
+  }
+  return found.find((n) => column >= n.from && column <= n.end) ?? found.find((n) => n.from >= column) ?? null;
+}
+
+/** Move a numeric literal by `steps`, scaling step size with magnitude so 440 moves by 1 and 4400 by 10. */
+function nudgeValue(text: string, steps: number) {
+  const value = Number(text);
+  const decimals = text.split('.')[1]?.length ?? 0;
+  const magnitude = Math.abs(value) >= 1 ? 10 ** (Math.floor(Math.log10(Math.abs(value))) - 2) : 0;
+  const step = Math.max(10 ** -decimals, magnitude);
+  const next = Math.round((value + steps * step) / 10 ** -decimals) * 10 ** -decimals;
+  const out = next.toFixed(decimals);
+  return /^-0(\.0*)?$/.test(out) ? out.slice(1) : out;
+}
+
 export function createEditor(options: {
   parent: HTMLElement;
   /** the language server's connection: `engine.exchange` */
@@ -132,6 +157,22 @@ export function createEditor(options: {
     const dark = root.dataset.mode !== 'paper';
     return [editorTheme(dark), dark ? colours : [paperColours, paperSemantic]];
   };
+  const nudge = (steps: number, runAfter = true) => {
+    const head = view.state.selection.main.head;
+    const line = view.state.doc.lineAt(head);
+    const hit = numberAt(line.text, head - line.from);
+    if (!hit) return false;
+    const from = line.from + hit.from;
+    const to = line.from + hit.to;
+    const next = nudgeValue(view.state.sliceDoc(from, to), steps);
+    view.dispatch({
+      changes: { from, to, insert: next },
+      selection: { anchor: from + next.length },
+      scrollIntoView: true,
+    });
+    if (runAfter) options.onRun();
+    return true;
+  };
   const view = new EditorView({
     parent: options.parent,
     state: EditorState.create({
@@ -140,6 +181,10 @@ export function createEditor(options: {
         Prec.highest(keymap.of([
           { key: 'Mod-Shift-Enter', run: () => { options.onRunAll(); return true; } },
           { key: 'Mod-Enter', run: () => { options.onRun(); return true; } },
+          { key: 'Mod-Alt-ArrowUp', run: () => nudge(1) },
+          { key: 'Mod-Alt-ArrowDown', run: () => nudge(-1) },
+          { key: 'Mod-Alt-Shift-ArrowUp', run: () => nudge(10) },
+          { key: 'Mod-Alt-Shift-ArrowDown', run: () => nudge(-10) },
         ])),
         flashField,
         liveHighlightExtensions,
@@ -182,6 +227,8 @@ export function createEditor(options: {
     paintLive(now: number, active: boolean) { highlighter.paint(now, active); },
     /** Clear all live highlights and clip/scene markers. */
     clearLive() { highlighter.clear(); },
+    /** Nudge the number under (or after) the cursor on the current line and re-run its block. */
+    nudgeNumber(steps: number) { return nudge(steps); },
     /** Mark code as just run, for a moment. */
     flash(from: number, to: number) {
       if (to <= from) return;

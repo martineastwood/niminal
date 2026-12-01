@@ -145,7 +145,8 @@ const examples: [string, string, number][] = [
 
       <div class="st-tabs" role="tablist" aria-label="Show">
         <button role="tab" data-pane="code" aria-selected="true">Code</button>
-        <button role="tab" data-pane="perform" aria-selected="false">Perform<span class="st-tab-count" id="perform-count"></span></button>
+        <button role="tab" data-pane="clips" aria-selected="false">Clips<span class="st-tab-count" id="perform-count"></span></button>
+        <button role="tab" data-pane="controls" aria-selected="false">Controls<span class="st-tab-count" id="controls-count"></span></button>
       </div>
 
       <div class="st-main">
@@ -153,7 +154,7 @@ const examples: [string, string, number][] = [
           <div id="editor" class="pg-editor" aria-label="niminal source"></div>
           <div class="st-toast" id="toast" role="status" aria-live="polite"></div>
         </section>
-        <aside class="st-perform" aria-label="Perform">
+        <aside class="st-perform" id="perform-panel" data-view="split" aria-label="Perform">
           <div class="st-perform-bar">
             <div class="st-tempo" aria-label="Tempo">
               <button type="button" class="btn st-tempo-step" id="bpm-down" disabled aria-label="Slower">−</button>
@@ -161,13 +162,20 @@ const examples: [string, string, number][] = [
               <button type="button" class="btn st-tempo-step" id="bpm-up" disabled aria-label="Faster">+</button>
               <button type="button" class="btn st-tempo-tap" id="bpm-tap" disabled title="Tap in time to set tempo">Tap</button>
             </div>
-            <label class="st-lands">lands
-              <select id="lands" aria-label="When a clip or scene change lands">
-                <option value="">next bar</option>
-                <option value="beat">next beat</option>
-                <option value="now">at once</option>
-              </select>
-            </label>
+            <div class="st-perform-right">
+              <label class="st-lands">lands
+                <select id="lands" aria-label="When a clip or scene change lands">
+                  <option value="">next bar</option>
+                  <option value="beat">next beat</option>
+                  <option value="now">at once</option>
+                </select>
+              </label>
+              <div class="st-view-mode" role="group" aria-label="Perform layout">
+                <button type="button" data-view="split" aria-pressed="true">Split</button>
+                <button type="button" data-view="clips" aria-pressed="false">Clips</button>
+                <button type="button" data-view="controls" aria-pressed="false">Controls</button>
+              </div>
+            </div>
           </div>
           <section class="st-section st-section-clips">
           <div class="st-scenes-wrap" id="scenes-wrap" hidden>
@@ -181,9 +189,13 @@ const examples: [string, string, number][] = [
           <p class="st-empty" id="clips-empty">Press <b>Run all</b>. Each clip in the piece appears here: tap one to start or stop it.</p>
           </section>
           <section class="st-section st-section-sliders">
-          <div class="st-perform-head"><h2>Sliders</h2></div>
-          <div class="st-sliders" id="sliders"></div>
-          <p class="st-empty" id="sliders-empty">A <code>ctl</code> line in the piece becomes a slider here. Add <code>// range 300hz..12khz</code> after it to say how far it goes.</p>
+          <div class="st-perform-head">
+            <h2>Controls</h2>
+            <button type="button" class="btn st-xy-toggle" id="xy-toggle" hidden aria-pressed="false">XY pad</button>
+          </div>
+          <div class="st-xy" id="xy" hidden></div>
+          <div class="st-faders" id="sliders"></div>
+          <p class="st-empty" id="sliders-empty">A <code>ctl</code> line in the piece becomes a fader here. Add <code>// range 300hz..12khz</code> after it to say how far it goes.</p>
           </section>
         </aside>
       </div>
@@ -238,6 +250,7 @@ const examples: [string, string, number][] = [
     <div class="st-keys" id="keys" role="toolbar" aria-label="Code keys"></div>
 
     <script>
+      import { createControlsSurface } from '../web/controls';
       import { createEditor } from '../web/editor';
       import { setupKeyRow } from '../web/keys';
       import { createStereoMeter } from '../web/meter';
@@ -245,8 +258,8 @@ const examples: [string, string, number][] = [
       import { openStore, type Store } from '../web/storage';
       import { makeZip, readZip } from '../web/zip';
       import {
-        annotatedRanges, commandCode, describe, format, positionOf, sceneStates, valueAt,
-        type ControlSpec, type PerformCommand, type PerformState, type Range, type SceneSpec,
+        annotatedRanges, commandCode, describe, sceneStates,
+        type PerformCommand, type PerformState, type Range, type SceneSpec,
       } from '../web/perform';
       import {
         byteToIndex, createEngine, decodePiece, encodePiece, lineColumn, shiftDiagnostics, wavFile,
@@ -271,6 +284,8 @@ const examples: [string, string, number][] = [
       const now = $('now');
       const healthButton = $<HTMLButtonElement>('health');
       const performCount = $('perform-count');
+      const controlsCount = $('controls-count');
+      const performPanel = $('perform-panel');
       const offlineBadge = $('offline-badge');
       const meter = createStereoMeter($('meter'));
       const wakeLock = createWakeLock();
@@ -309,12 +324,18 @@ const examples: [string, string, number][] = [
       viewport?.addEventListener('scroll', fit);
       fit();
 
-      // ---- Code or Perform, when there is room for only one
+      // ---- Code, Clips, or Controls when there is room for only one; Split / Clips / Controls on wide screens
       const showPane = (pane: string) => {
         shell.dataset.pane = pane;
         document.querySelectorAll<HTMLButtonElement>('.st-tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.pane === pane)));
       };
       document.querySelectorAll<HTMLButtonElement>('.st-tabs button').forEach((b) => b.addEventListener('click', () => showPane(b.dataset.pane!)));
+
+      const setPerformView = (view: string) => {
+        performPanel.dataset.view = view;
+        document.querySelectorAll<HTMLButtonElement>('.st-view-mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
+      };
+      document.querySelectorAll<HTMLButtonElement>('.st-view-mode button').forEach((b) => b.addEventListener('click', () => setPerformView(b.dataset.view!)));
 
       // ---- the less used buttons: always shown when there is room, behind "More" when there is not
       moreToggle.addEventListener('click', () => { const open = !more.hasAttribute('data-open'); more.toggleAttribute('data-open', open); moreToggle.setAttribute('aria-expanded', String(open)); });
@@ -349,8 +370,13 @@ const examples: [string, string, number][] = [
       let currentScenes: SceneSpec[] = [];
       const clipBoxes = new Map<string, { button: HTMLButtonElement; caption: HTMLElement }>();
       let clipNames = '';
-      const sliderRows = new Map<string, { input: HTMLInputElement; readout: HTMLOutputElement; spec: ControlSpec; held: boolean; moved: number }>();
-      let sliderKey = '';
+      const controlsSurface = createControlsSurface({
+        fadersHost: slidersBox,
+        emptyHost: slidersEmpty,
+        xyHost: $('xy'),
+        xyToggle: $<HTMLButtonElement>('xy-toggle'),
+        onControl: (cmd) => void perform(cmd),
+      });
       const isMac = /Mac|iPad|iPhone|iPod/i.test(navigator.platform || navigator.userAgent);
       const modSymbol = isMac ? '⌘' : 'Ctrl+';
 
@@ -583,49 +609,8 @@ const examples: [string, string, number][] = [
       }
 
       function showSliders(state: PerformState) {
-        const key = state.controls.map((c) => `${c.name}:${c.range.min}:${c.range.max}:${c.range.unit}`).join('|');
-        if (key !== sliderKey) {
-          sliderKey = key;
-          slidersBox.replaceChildren();
-          sliderRows.clear();
-          for (const spec of state.controls) {
-            const label = document.createElement('label');
-            const name = document.createElement('span');
-            name.textContent = spec.label;
-            const input = document.createElement('input');
-            input.type = 'range';
-            input.min = '0'; input.max = '1000'; input.step = '1';
-            input.setAttribute('aria-label', spec.label);
-            const readout = document.createElement('output');
-            const row = { input, readout, spec, held: false, moved: 0 };
-            let queued = false;
-            input.addEventListener('pointerdown', () => { row.held = true; });
-            for (const end of ['pointerup', 'pointercancel', 'blur']) input.addEventListener(end, () => { row.held = false; });
-            input.addEventListener('input', () => {
-              const v = valueAt(spec.range, Number(input.value) / 1000);
-              readout.textContent = format(spec.range, v);
-              row.moved = performance.now();
-              // one message per frame at most, however fast the finger moves
-              if (queued) return;
-              queued = true;
-              requestAnimationFrame(() => {
-                queued = false;
-                void perform({ kind: 'control', name: spec.name, value: valueAt(spec.range, Number(input.value) / 1000), unit: spec.range.unit });
-              });
-            });
-            label.append(name, input, readout);
-            slidersBox.append(label);
-            sliderRows.set(spec.name, row);
-          }
-          slidersEmpty.hidden = state.controls.length > 0;
-        }
-        // a slider follows its control unless a finger is on it, or has just been
-        for (const spec of state.controls) {
-          const row = sliderRows.get(spec.name);
-          if (!row || row.held || performance.now() - row.moved < 700) continue;
-          row.input.value = String(Math.round(positionOf(spec.range, spec.value) * 1000));
-          row.readout.textContent = format(spec.range, spec.value);
-        }
+        controlsCount.textContent = state.controls.length > 0 ? String(state.controls.length) : '';
+        controlsSurface.update(state.controls);
       }
 
       let lastHealthDetail = '';
@@ -638,6 +623,7 @@ const examples: [string, string, number][] = [
         clock.on = false;
         healthButton.hidden = true;
         performCount.textContent = '';
+        controlsCount.textContent = '';
         for (const b of [bpmDown, bpmUp, bpmTap]) b.disabled = true;
         meter.clear();
         code.clearLive();
