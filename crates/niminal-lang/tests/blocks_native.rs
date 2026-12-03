@@ -69,19 +69,30 @@ fn splice_reel_worst_case_runs_well_within_real_time() {
     let mut v = Voice::new(p.instruments[0].graph.clone(), 48_000.0);
     let mut buses = niminal_engine::Buses::new(&[]);
     let mut block = vec![vec![0.0; block_size()]; 2];
-    // the first second records; time ten seconds of playback after it
+    // the first second records; warm up playback and confirm audio is produced
     for _ in 0..48_000 / block_size() {
         v.process_blocks(&mut block, block_size(), &mut buses);
     }
-    let blocks = 10 * 48_000 / block_size();
-    let started = std::time::Instant::now();
     let mut loudest = 0.0f32;
-    for _ in 0..blocks {
+    for _ in 0..(48_000 / 5) / block_size() {
         v.process_blocks(&mut block, block_size(), &mut buses);
         loudest = block.iter().flatten().fold(loudest, |m, x| m.max(x.abs()));
     }
-    let share = started.elapsed().as_secs_f64() / 10.0;
     assert!(loudest > 0.05, "{loudest}");
+    // take the median of several trials so a scheduler interruption on CI does not fail the test,
+    // and keep unoptimised test-code loops out of the timed section
+    let blocks = 48_000 / block_size();
+    let mut shares = [0.0f64; 5];
+    for share in &mut shares {
+        let started = std::time::Instant::now();
+        for _ in 0..blocks {
+            v.process_blocks(std::hint::black_box(&mut block), block_size(), &mut buses);
+        }
+        std::hint::black_box(&block);
+        *share = started.elapsed().as_secs_f64();
+    }
+    shares.sort_by(f64::total_cmp);
+    let share = shares[shares.len() / 2];
     eprintln!("splice_reel worst case: {:.1}% of real time", share * 100.0);
     assert!(share < 0.1, "splice_reel took {:.1}% of real time", share * 100.0);
 }

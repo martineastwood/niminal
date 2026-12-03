@@ -298,23 +298,19 @@ impl SpliceReel {
             self.fresh = true;
         }
         let spawn = self.n > 0 && b - a > 8.0 && play_gate && slot.is_some() && (self.since >= spacing || self.fresh);
-        if spawn {
+        if let (true, Some(i)) = (spawn, slot) {
             self.since = if self.fresh { 0.0 } else { (self.since - spacing).max(0.0) };
             self.fresh = false;
-        }
-        let r1 = ((self.drawn + 1.0) * 12.9898).sin() * 43758.5453;
-        let r1 = r1 - r1.floor();
-        let r2 = ((self.drawn + 1.0) * 78.233 + 1.7).sin() * 24634.6345;
-        let r2 = r2 - r2.floor();
-        let instance = self.drawn - 3.0 * (self.drawn / 3.0).floor();
-        let stagger = ((m - 0.45) / 0.15).clamp(0.0, 1.0) * instance / 3.0 * len;
-        let jitter = (r1 - 0.5) * 0.08 * len * ((m - 0.33) / 0.57).clamp(0.0, 1.0);
-        if spawn {
+            let r1 = ((self.drawn + 1.0) * 12.9898).sin() * 43758.5453;
+            let r1 = r1 - r1.floor();
+            let r2 = ((self.drawn + 1.0) * 78.233 + 1.7).sin() * 24634.6345;
+            let r2 = r2 - r2.floor();
+            let instance = self.drawn - 3.0 * (self.drawn / 3.0).floor();
+            let stagger = ((m - 0.45) / 0.15).clamp(0.0, 1.0) * instance / 3.0 * len;
+            let jitter = (r1 - 0.5) * 0.08 * len * ((m - 0.33) / 0.57).clamp(0.0, 1.0);
             self.drawn += 1.0;
-        }
-        let pan = (r1 * 2.0 - 1.0) * ((m - 0.5) / 0.2).clamp(0.0, 1.0);
-        let pitch = 2f64.powf((r2 * 13.0 * ((m - 0.8) / 0.2).clamp(0.0, 1.0)).floor() / 12.0);
-        if let (true, Some(i)) = (spawn, slot) {
+            let pan = (r1 * 2.0 - 1.0) * ((m - 0.5) / 0.2).clamp(0.0, 1.0);
+            let pitch = 2f64.powf((r2 * 13.0 * ((m - 0.8) / 0.2).clamp(0.0, 1.0)).floor() / 12.0);
             self.grains[i] = Grain {
                 on: true,
                 start: origin + stagger + jitter + if sp < 0.0 { len + fade } else { 0.0 },
@@ -361,19 +357,41 @@ impl SpliceReel {
             let h = wrap(pi);
             let xf = (0.01 * sr).min(gl / 4.0).max(1.0);
             let hf = (0.002 * sr).min(gl / 4.0).max(1.0);
-            let c = 0.5 - 0.5 * (std::f64::consts::PI * ((h - (gl - xf)) / xf).clamp(0.0, 1.0)).cos();
-            let fade_in = if g.before { 1.0 } else { 0.5 - 0.5 * (std::f64::consts::PI * (h / hf).min(1.0)).cos() };
+            let c_u = ((h - (gl - xf)) / xf).clamp(0.0, 1.0);
+            let c = if c_u <= 0.0 {
+                0.0
+            } else if c_u >= 1.0 {
+                1.0
+            } else {
+                0.5 - 0.5 * (std::f64::consts::PI * c_u).cos()
+            };
+            let fade_in = if g.before || h >= hf {
+                1.0
+            } else if h <= 0.0 {
+                0.0
+            } else {
+                0.5 - 0.5 * (std::f64::consts::PI * (h / hf)).cos()
+            };
             let keep = (1.0 - c) * fade_in;
             let borrow = if g.before { c } else { 0.0 };
             let tap = |q: f64| {
                 let h = wrap(q);
-                self.sample(g.a + h) * keep + self.sample(g.a + h - gl) * borrow
+                let s = self.sample(g.a + h) * keep;
+                if borrow == 0.0 {
+                    s
+                } else {
+                    s + self.sample(g.a + h - gl) * borrow
+                }
             };
             let (y0, y1, y2, y3) = (tap(pi - 1.0), tap(pi), tap(pi + 1.0), tap(pi + 2.0));
             let read = y1
                 + 0.5 * fr * (y2 - y0 + fr * (2.0 * y0 - 5.0 * y1 + 4.0 * y2 - y3 + fr * (3.0 * (y1 - y2) + y3 - y0)));
             let xw = (t.min(g.len - t) / g.fade.max(1.0)).clamp(0.0, 1.0);
-            let win = if g.whole {
+            let win = if xw <= 0.0 {
+                0.0
+            } else if xw >= 1.0 {
+                1.0
+            } else if g.whole {
                 0.5 - 0.5 * (std::f64::consts::PI * xw).cos()
             } else {
                 (0.5 * std::f64::consts::PI * xw).sin()
