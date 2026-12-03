@@ -18,7 +18,7 @@ clip bass {
 }
 ```
 
-[Documentation](https://niminal.dev) · [Language reference](https://niminal.dev/reference/language/) · [Releases](https://github.com/martineastwood/niminal/releases)
+[Try it in the browser](https://niminal.dev/studio/) · [Documentation](https://niminal.dev) · [Language reference](https://niminal.dev/reference/language/) · [Releases](https://github.com/martineastwood/niminal/releases)
 
 ## Why niminal
 
@@ -27,7 +27,7 @@ clip bass {
 - **Your own DSP, down to the sample.** Write functions with state that run at audio rate, and use them exactly like the built-ins.
 - **Expressive patterns.** Mini-notation, per-note controls, rational time and clips that you can transpose, reverse, mute and re-pattern on the fly.
 - **Exactly repeatable.** Render a piece to a WAV file offline, or replay a recorded live session sample for sample and get identical audio every time.
-- **Pick the way you like to work.** Code in Stage, or in VS Code playing through Stage. One app, with the audio engine inside it.
+- **Pick the way you like to work.** Play in the browser with nothing to install ([niminal studio](https://niminal.dev/studio/)), code in Stage, or use VS Code playing through Stage.
 - **Open to your own tools.** The audio engine speaks a WebSocket API with a JavaScript client, so your own programs can play through it too (Stage serves it, or run `niminal server`).
 - **Fast and parallel.** A Rust engine with voice-parallel DSP, MIDI and OSC control, and MIDI clock in and out.
 
@@ -45,13 +45,18 @@ The engine compiles instruments, effects and routing, and plays timestamped even
 
 | Piece | What it is | Needs |
 | --- | --- | --- |
+| [niminal Studio (web)](https://niminal.dev/studio/) | Live coding and touch-first performance in the browser: editor, scenes, clips, multi-touch faders/XY, offline PWA | nothing: runs locally in your browser as WebAssembly |
 | [Stage](https://niminal.dev/reference/stage/) | Desktop app for live coding: editor, scenes, lanes that light up as clips play, meters, controls | nothing: the engine is built in |
 | [VS Code / Cursor extension](https://niminal.dev/reference/editor/) | Highlighting, diagnostics, hover, completion, evaluate-while-playing | Stage installed (and open, for playback) |
 | [`niminal`](https://niminal.dev/reference/server/cli/) | The command line: `play` a file and hear it change as you edit, `render` to WAV, `server` for your own clients, `replay`, and the language server | nothing |
 
 ## Install
 
-### macOS download (recommended)
+### Use in the browser (no install)
+
+Open [niminal.dev/studio](https://niminal.dev/studio/) to write and perform niminal immediately with nothing to install — the audio engine and language server run locally in your browser as WebAssembly. On an iPad or phone, use **Share → Add to Home Screen** to run it full-screen and offline. For quick interactive examples with sliders, see [niminal.dev/try](https://niminal.dev/try/).
+
+### macOS download (recommended for desktop)
 
 The beta is a single `Niminal` folder (Apple Silicon, macOS 13+) with Stage, the `niminal` command, the VS Code extension and examples. No Rust, Node or installer needed.
 
@@ -143,6 +148,7 @@ One Rust workspace (`crates/`), the Stage app, the editor extension, and the doc
 | `crates/niminal-host` | Runs the engine inside a program: sound card, render threads, session log |
 | `crates/niminal-cli` | The `niminal` command: `play`, `render`, `server`, `replay`, the language server |
 | `crates/niminal-lsp`, `-ws`, `-score` | The language server, JSON-RPC over WebSocket, and the score model |
+| `crates/niminal-web` | WebAssembly build of the engine and language server for the browser Studio and Try pages |
 | `stage/` | Niminal Stage, the desktop app: the engine and the sequencer, with an editor and lanes |
 | `editors/vscode/` | The editor extension |
 | `clients/js/` | A JavaScript client of the engine API |
